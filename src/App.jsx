@@ -1,158 +1,81 @@
-import { useState, useEffect } from 'react'
-import './App.css'
+import { useEffect, useState } from 'react'
 
-function App() {
-  const [products, setProducts] = useState(() => {
-    const saved = localStorage.getItem('products')
-    return saved ? JSON.parse(saved) : [
-      'Milk - Rs. 220',
-      'Bread - Rs. 180',
-      'Eggs - Rs. 360',
-      'Sugar - Rs. 150',
-      'Tea - Rs. 950'
-    ]
-  })
-  const [name, setName] = useState('')
-  const [price, setPrice] = useState('')
-  const [search, setSearch] = useState('')
-  const [dark, setDark] = useState(false)
-  const [editingIndex, setEditingIndex] = useState(-1)
-  const [editName, setEditName] = useState('')
-  const [editPrice, setEditPrice] = useState('')
+function parseCSV(text) {
+  const rows = []
+  let row = [], val = '', q = false
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i], n = text[i + 1]
+    if (q && c === '"' && n === '"') { val += '"'; i++ }
+    else if (c === '"') q = !q
+    else if (c === ',' && !q) { row.push(val); val = '' }
+    else if ((c === '\n' || c === '\r') && !q) {
+      if (c === '\r' && n === '\n') i++
+      row.push(val); val = ''
+      if (row.length > 1) rows.push(row)
+      row = []
+    } else val += c
+  }
+  if (val || row.length) { row.push(val); rows.push(row) }
+  const head = rows[0].map(h => h.trim())
+  return rows.slice(1).map(r => Object.fromEntries(head.map((h, i) => [h, r[i] || ''])))
+}
+
+export default function App() {
+  const [data, setData] = useState([])
+  const [error, setError] = useState('')
 
   useEffect(() => {
-    localStorage.setItem('products', JSON.stringify(products))
-  }, [products])
+    fetch(import.meta.env.BASE_URL + 'Superstore.csv')
+      .then(r => { if (!r.ok) throw new Error('CSV file not found'); return r.text() })
+      .then(t => setData(parseCSV(t)))
+      .catch(e => setError(e.message))
+  }, [])
 
-  function addProduct() {
-    if (name === '' || price === '') return
-    setProducts([...products, name + ' - Rs. ' + price])
-    setName('')
-    setPrice('')
-  }
+  const num = v => parseFloat(String(v).replace(/[$,]/g, '')) || 0
+  const sales = data.reduce((s, r) => s + num(r.Sales), 0)
+  const profit = data.reduce((s, r) => s + num(r.Profit), 0)
+  const orders = new Set(data.map(r => r['Order ID'])).size
+  const qty = data.reduce((s, r) => s + num(r.Quantity), 0)
 
-  function deleteProduct(indexToDelete) {
-    setProducts(products.filter((product, index) => index !== indexToDelete))
-  }
+  const group = key => Object.entries(data.reduce((a, r) => {
+    a[r[key]] = (a[r[key]] || 0) + num(r.Sales); return a
+  }, {})).sort((a, b) => b[1] - a[1])
 
-  function startEdit(index) {
-    setEditingIndex(index)
-    setEditName(products[index].split(' - ')[0])
-    setEditPrice(products[index].split('Rs. ')[1])
-  }
+  const cats = group('Category')
+  const regions = group('Region')
+  const money = v => '$' + v.toLocaleString(undefined, { maximumFractionDigits: 0 })
 
-  function saveEdit() {
-    if (editName === '' || editPrice === '') return
-    const updated = [...products]
-    updated[editingIndex] = editName + ' - Rs. ' + editPrice
-    setProducts(updated)
-    setEditingIndex(-1)
-  }
-
-  const totalSales = products.reduce((sum, product) => {
-    const number = product.split('Rs. ')[1]
-    return sum + Number(number || 0)
-  }, 0)
-
-  const maxPrice = Math.max(...products.map((product) => {
-    return Number(product.split('Rs. ')[1] || 0)
-  }))
+  if (error) return <h2 style={{fontFamily:'sans-serif',padding:20}}>Error: {error}</h2>
+  if (!data.length) return <h2 style={{fontFamily:'sans-serif',padding:20}}>Loading Superstore data...</h2>
 
   return (
-    <div className={dark ? 'container dark' : 'container'}>
+    <div style={{fontFamily:'sans-serif',padding:24,background:'#f4f6fb',minHeight:'100vh'}}>
       <h1>Superstore Dashboard</h1>
-      <p>Meri pehli React website</p>
-      <button className="dark-btn" onClick={() => setDark(!dark)}>
-        {dark ? 'Light Mode' : 'Dark Mode'}
-      </button>
+      <p>Data source: Kaggle Superstore Dataset ({data.length.toLocaleString()} records)</p>
 
-      <div className="cards">
-        <div className="card">
-          <h2>Total Sales</h2>
-          <p>Rs. {totalSales}</p>
-        </div>
-        <div className="card">
-          <h2>Total Orders</h2>
-          <p>342</p>
-        </div>
-        <div className="card">
-          <h2>Total Products</h2>
-          <p>{products.length}</p>
-        </div>
+      <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(180px,1fr))',gap:16}}>
+        {[['Total Sales', money(sales)], ['Total Profit', money(profit)], ['Total Orders', orders.toLocaleString()], ['Quantity Sold', qty.toLocaleString()]].map(([t,v]) => (
+          <div key={t} style={{background:'#fff',padding:20,borderRadius:12}}>
+            <div style={{color:'#666'}}>{t}</div>
+            <div style={{fontSize:28,fontWeight:'bold'}}>{v}</div>
+          </div>
+        ))}
       </div>
 
-      <div className="products">
-        <h2>Products</h2>
+      <h2>Sales by Category</h2>
+      {cats.map(([name, v]) => (
+        <div key={name} style={{marginBottom:12}}>
+          <div>{name}: <b>{money(v)}</b></div>
+          <div style={{height:18,background:'#4f46e5',borderRadius:6,width:(v/cats[0][1]*100)+'%'}} />
+        </div>
+      ))}
 
-        <input
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          placeholder="Search karo..."
-          className="search"
-        />
-
-        <input
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          placeholder="Product ka naam"
-        />
-        <input
-          value={price}
-          onChange={(e) => setPrice(e.target.value)}
-          placeholder="Qeemat"
-          type="number"
-        />
-        <button onClick={addProduct}>Add</button>
-
-        {products.map((product, index) => {
-          if (!product.toLowerCase().includes(search.toLowerCase())) return null
-
-          if (index === editingIndex) {
-            return (
-              <p key={index}>
-                <input
-                  className="edit-input"
-                  value={editName}
-                  onChange={(e) => setEditName(e.target.value)}
-                />
-                <input
-                  className="edit-input"
-                  value={editPrice}
-                  onChange={(e) => setEditPrice(e.target.value)}
-                  type="number"
-                />
-                <button onClick={saveEdit}>Save</button>
-              </p>
-            )
-          }
-
-          return (
-            <p key={index}>
-{product.includes('Milk') ? '🥛 ' : product.includes('Bread') ? '🍞 ' : product.includes('Eggs') ? '🥚 ' : product.includes('Rice') ? '🍚 ' : product.includes('Sugar') ? '🍬 ' : '🛒 '}{product}              <button onClick={() => startEdit(index)}>Edit</button>
-              <button onClick={() => deleteProduct(index)}>Delete</button>
-            </p>
-          )
-        })}
-      </div>
-
-      <div className="products chart">
-        <h2>Price Chart</h2>
-        {products.map((product, index) => {
-          const productName = product.split(' - ')[0]
-          const productPrice = Number(product.split('Rs. ')[1] || 0)
-          const width = (productPrice / maxPrice) * 100
-          return (
-            <div className="chart-row" key={index}>
-              <span>{productName}</span>
-              <div className="bar" style={{ width: width + '%' }}></div>
-              <span>Rs. {productPrice}</span>
-            </div>
-          )
-        })}
-      </div>
-      <footer><p>Made with love by Zaima</p></footer>
+      <h2>Sales by Region</h2>
+      {regions.map(([name, v]) => (
+        <div key={name} style={{background:'#fff',padding:14,borderRadius:10,marginBottom:10,display:'flex',justifyContent:'space-between'}}>
+          <span>{name}</span><b>{money(v)}</b>
+        </div>
+      ))}
     </div>
   )
 }
-
-export default App
